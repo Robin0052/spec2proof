@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spec2proof"
+version = "0.1.0"
+description = "Translate plain-English software specifications into Python code verified with Z3 and Lean 4"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "Spec2Proof contributors" }]
+keywords = ["formal-verification", "theorem-prover", "z3", "lean", "specification"]
+dependencies = [
+    "z3-solver>=4.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+llm = []
+
+[project.scripts]
+spec2proof = "spec2proof.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100

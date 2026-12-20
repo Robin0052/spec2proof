@@ -1,0 +1,11 @@
+# Example plain-English specifications for `spec2proof prove "<spec>"`
+maximum of two integers
+minimum of two integers
+clamp x between 0 and 255
+clamp x to the interval [0, 100]
+absolute value of an integer
+sign of x returns -1 if negative, 0 if zero, 1 if positive
+check whether n is even
+median of three numbers a, b and c
+sum of all elements in a list of integers
+factorial of n for n >= 0
