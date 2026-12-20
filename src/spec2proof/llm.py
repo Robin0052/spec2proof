@@ -24,11 +24,35 @@ from .z3_verify import python_expr_fn, verify_expr_properties
 Transport = Callable[[List[Dict[str, str]], str], str]
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _validate_base_url(base_url: str) -> None:
+    """Refuse to send an API key over plaintext HTTP to a non-loopback host.
+
+    HTTPS is always allowed; HTTP is allowed only for loopback endpoints
+    (e.g. a local Ollama/LM-Studio server). Anything else raises ValueError.
+    """
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(base_url)
+    if parts.scheme == "https" and parts.hostname:
+        return
+    if parts.scheme == "http" and (parts.hostname or "").lower() in _LOOPBACK_HOSTS:
+        return
+    raise ValueError(
+        f"refusing insecure LLM endpoint {base_url!r}: use https, or http "
+        f"only for loopback hosts {sorted(_LOOPBACK_HOSTS)}")
+
+
 @dataclass
 class LLMConfig:
     api_key: str
     model: str = "gpt-4o-mini"
     base_url: str = "https://api.openai.com/v1"
+
+    def __post_init__(self):
+        _validate_base_url(self.base_url)
 
     @classmethod
     def from_env(cls) -> Optional["LLMConfig"]:

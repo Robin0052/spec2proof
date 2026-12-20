@@ -129,7 +129,7 @@ python -m spec2proof check-python --spec max2 --file examples/buggy_max2.py
 
 ```bash
 pip install -e .
-python -m unittest discover -s tests -v    # 25 tests, no network/LLM needed
+python -m unittest discover -s tests -v    # 41 tests, no network/LLM needed
 ```
 
 Layout:
@@ -144,8 +144,43 @@ src/spec2proof/
   llm.py         optional LLM translator + Z3 repair loop
   pipeline.py    orchestration + Lean compilation attempt
   cli.py         command-line interface
-tests/           parser, verification (incl. mutant refutation), LLM repair loop (mocked)
+tests/           parser, verification (incl. mutant refutation), LLM repair loop (mocked), security guardrails
 ```
+
+## Security guardrails
+
+Threat model: spec text, expressions/properties, and LLM output are treated
+as **untrusted input**; generated code is executed (loaded for exhaustive
+checking) and compiled (Lean), so injection there is the main risk.
+`tests/test_security.py` encodes the attack suite; findings that were
+reproduced pre-fix and are now fixed:
+
+- **Code injection via spec text** — spec text was interpolated raw into the
+  generated Python docstring and into Lean `--` comments. A newline in the
+  spec injected an uncommented Lean theorem (confirmed exploitable). Now
+  spec text is emitted *only* as per-line prefixed comment lines in both
+  generators; the Python path was additionally (accidentally) protected by
+  `from __future__` placement — no longer relied upon.
+- **Expression whitelist** (`--expr` and LLM output): AST-whitelist only —
+  integer/bool constants, declared names, `+ - * // %`, unary signs, and
+  `abs/min/max` calls (no keyword arguments). Attributes, subscripts,
+  comprehensions, lambdas, floats, strings, dunder names, `**`, etc. all
+  raise `ValueError` in both the Python and Z3 translators (they were made
+  consistent; previously the Python evaluator accepted floats/strings).
+- **Identifier validation**: function/argument names must be plain
+  identifiers (not keywords/duplicates/builtins) before any generation —
+  they are interpolated into generated source.
+- **Resource limits**: ASTs are capped at 200 nodes (a 3000-term chain
+  previously crashed with `RecursionError`; parse errors now surface as
+  `ValueError`, not tracebacks), and every Z3 query runs under a 10s solver
+  timeout (timeout ⇒ reported `unknown`, never `proven`).
+- **LLM endpoint**: API keys are never sent over plaintext HTTP except to
+  loopback hosts (`localhost`/`127.0.0.1`/`::1`); HTTPS otherwise required.
+- **`check-python` executes the target file** (importing Python runs its
+  top-level code — same trust as running it directly). It prints a warning
+  to stderr first. Only check files you trust.
+- Lean compilation runs as a subprocess argument list (no shell) with a
+  timeout.
 
 ## Limitations (honest list)
 

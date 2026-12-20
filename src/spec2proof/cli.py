@@ -79,6 +79,11 @@ def _cmd_check_python(args) -> int:
         print(f"error: unknown spec {args.spec!r}; known: {', '.join(t.id for t in TEMPLATES)}",
               file=sys.stderr)
         return 2
+    # SECURITY: importing a Python file executes its top-level code. This is
+    # the same trust as running the file directly -- only check files you
+    # trust, and we say so out loud rather than doing it silently.
+    print(f"warning: executing {args.file} as Python code (trusted input only)",
+          file=sys.stderr)
     spec = importlib.util.spec_from_file_location("candidate", args.file)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -126,7 +131,11 @@ def _cmd_demo(args) -> int:
 def _cmd_llm(args) -> int:
     from .llm import LLMConfig, LLMTranslator
 
-    config = LLMConfig.from_env()
+    try:
+        config = LLMConfig.from_env()
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     if config is None:
         print("error: no LLM API key configured. Set SPEC2PROOF_LLM_API_KEY "
               "(or OPENAI_API_KEY), optionally SPEC2PROOF_LLM_MODEL / "

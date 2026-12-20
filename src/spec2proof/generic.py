@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
-from .z3_verify import python_expr_fn, verify_expr_properties
+from .z3_verify import python_expr_fn, validate_identifiers, verify_expr_properties
 
 
 def _to_lean_expr(expr: str, fname: str, args: List[str]) -> str:
@@ -38,6 +38,9 @@ def prove_expr(name: str, args: List[str], expr: str, properties: List[str],
                run_lean: bool = True, lean_timeout: int = 120) -> Dict[str, Any]:
     from .pipeline import check_lean
 
+    # Names are interpolated into generated Python/Lean below: identifiers
+    # only, validated before any generation/execution (injection guardrail).
+    validate_identifiers(name, list(args))
     fn = python_expr_fn(expr, args)  # validates syntax eagerly
     check = verify_expr_properties(expr, args, properties, name)
 

@@ -14,10 +14,42 @@ inductive proof for those.
 from __future__ import annotations
 
 import itertools
+import keyword
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .ir import CheckResult, Template
+
+#: Hard cap on AST size for user/LLM-supplied expressions. Bounds recursion
+#: depth in the translators below (a 3000-term chain previously crashed with
+#: RecursionError) and limits solver-input blowup.
+MAX_AST_NODES = 200
+
+#: Per-query Z3 timeout (ms). On timeout Z3 returns `unknown`, which the
+#: pipeline reports as unknown -- never silently upgraded to proven.
+DEFAULT_SOLVER_TIMEOUT_MS = 10_000
+
+_RESERVED_CALLABLES = ("abs", "min", "max")
+
+
+def validate_identifiers(name: str, arg_names: List[str]) -> None:
+    """Reject function/argument names that are not plain identifiers.
+
+    Names are interpolated into generated Python/Lean source, so anything
+    else (spaces, quotes, newlines, keywords) is an injection risk and is
+    rejected before any code generation or execution.
+    """
+    if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+        raise ValueError(f"invalid function name: {name!r}")
+    seen = set()
+    for a in arg_names:
+        if not isinstance(a, str) or not a.isidentifier() or keyword.iskeyword(a):
+            raise ValueError(f"invalid argument name: {a!r}")
+        if a in _RESERVED_CALLABLES:
+            raise ValueError(f"argument name {a!r} shadows a supported builtin")
+        if a in seen:
+            raise ValueError(f"duplicate argument name: {a!r}")
+        seen.add(a)
 
 try:
     import z3
@@ -25,9 +57,10 @@ except Exception:  # pragma: no cover - z3 is a declared dependency
     z3 = None  # type: ignore
 
 
-def _solve(goal_formula) -> Tuple[str, Optional[Dict[str, Any]]]:
+def _solve(goal_formula, timeout_ms: int = DEFAULT_SOLVER_TIMEOUT_MS) -> Tuple[str, Optional[Dict[str, Any]]]:
     """Return (status, model_dict_or_None) for 'is goal_formula sat?'."""
     solver = z3.Solver()
+    solver.set(timeout=timeout_ms)
     solver.add(goal_formula)
     res = solver.check()
     if res == z3.unsat:
@@ -45,9 +78,9 @@ def _solve(goal_formula) -> Tuple[str, Optional[Dict[str, Any]]]:
     return "unknown", None
 
 
-def _check_single(label: str, violation) -> CheckResult:
+def _check_single(label: str, violation, timeout_ms: int = DEFAULT_SOLVER_TIMEOUT_MS) -> CheckResult:
     start = time.time()
-    status, ce = _solve(violation)
+    status, ce = _solve(violation, timeout_ms=timeout_ms)
     ms = (time.time() - start) * 1000
     detail = {
         "proven": "no counterexample exists (Z3 UNSAT over all integers)",
@@ -168,6 +201,7 @@ def _enc_sum_list() -> List[CheckResult]:
         # non-negativity preservation sub-check
         nn_impl = impl
         s = z3.Solver()
+        s.set(timeout=DEFAULT_SOLVER_TIMEOUT_MS)
         s.add(nn_impl < 0)
         for x in xs:
             s.add(x >= 0)
@@ -258,15 +292,31 @@ def verify_python_callable(template: Template, fn: Callable) -> CheckResult:
 
 # --- generic arithmetic-expression verifier (used by `expr` and LLM repair) ---
 
+def _parse_expr(text: str, what: str):
+    """Parse an expression, normalising all parse failures to ValueError."""
+    import ast as _ast
+
+    try:
+        tree = _ast.parse(text, mode="eval")
+    except (SyntaxError, RecursionError, MemoryError, ValueError) as e:
+        raise ValueError(f"invalid {what}: {type(e).__name__}: {e}") from e
+    if sum(1 for _ in _ast.walk(tree)) > MAX_AST_NODES:
+        raise ValueError(f"{what} too complex (>{MAX_AST_NODES} AST nodes): {text[:80]!r}...")
+    return tree
+
+
 def verify_expr_properties(expr: str, arg_names: List[str],
-                           properties: List[str], fname: str) -> CheckResult:
+                           properties: List[str], fname: str,
+                           timeout_ms: int = DEFAULT_SOLVER_TIMEOUT_MS) -> CheckResult:
     """Verify ``fname(arg_names) := expr`` against Z3 property strings.
 
     Property language: linear/nonlinear arithmetic over the args and calls
     ``fname(...)``, e.g. ``f(x) >= 0`` or ``f(x) == x*x + 1``. Expressions are
-    parsed with Python's ``ast`` (whitelisted nodes only) and translated to Z3.
-    Raises ValueError on unsupported syntax.
+    parsed with Python's ``ast`` (whitelisted nodes only, size-capped) and
+    translated to Z3; each query runs under a solver timeout.
+    Raises ValueError on unsupported syntax, oversized input, or invalid names.
     """
+    validate_identifiers(fname, list(arg_names))
     if z3 is None:
         return CheckResult("z3", "unavailable", "z3-solver is not installed")
     import ast as _ast
@@ -311,6 +361,8 @@ def verify_expr_properties(expr: str, arg_names: List[str],
                 raise ValueError(f"unsupported comparison {type(node.ops[0]).__name__}")
             return op(l, r)
         if isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name):
+            if node.keywords:
+                raise ValueError("keyword arguments are not supported")
             fname_ = node.func.id
             if fname_ == fname:
                 if len(node.args) != len(arg_names):
@@ -328,11 +380,11 @@ def verify_expr_properties(expr: str, arg_names: List[str],
             raise ValueError(f"unsupported call {fname_!r}")
         raise ValueError(f"unsupported syntax {type(node).__name__}")
 
-    _expr_z3 = to_z3(_ast.parse(expr, mode="eval"))
+    _expr_z3 = to_z3(_parse_expr(expr, "expression"))
     checks: List[CheckResult] = []
     for prop in properties:
-        p = to_z3(_ast.parse(prop, mode="eval"))
-        checks.append(_check_single(f"property: {prop}", z3.Not(p)))
+        p = to_z3(_parse_expr(prop, "property"))
+        checks.append(_check_single(f"property: {prop}", z3.Not(p), timeout_ms=timeout_ms))
     agg = _aggregate(checks) if checks else CheckResult(
         "z3", "unknown", "no properties supplied; nothing to prove")
     agg.elapsed_ms = round((time.time() - start) * 1000, 2)
@@ -340,20 +392,38 @@ def verify_expr_properties(expr: str, arg_names: List[str],
 
 
 def python_expr_fn(expr: str, arg_names: List[str]) -> Callable:
-    """Compile a whitelisted arithmetic expression to a Python callable."""
+    """Compile a whitelisted arithmetic expression to a Python callable.
+
+    Whitelist (enforced before ``eval``): integer/bool constants, the given
+    argument names, ``+ - * // %`` and unary ``+``/``-``, and calls to
+    ``abs``/``min``/``max`` only. Everything else -- attributes, subscripts,
+    comprehensions, lambdas, floats, strings, other names/calls -- raises
+    ValueError. Input size is capped at MAX_AST_NODES nodes.
+    """
     import ast as _ast
 
-    tree = _ast.parse(expr, mode="eval")
+    validate_identifiers("f", list(arg_names))
+    allowed_names = set(arg_names) | set(_RESERVED_CALLABLES)
+    tree = _parse_expr(expr, "expression")
     for node in _ast.walk(tree):
-        if isinstance(node, (_ast.Expression, _ast.BinOp, _ast.UnaryOp, _ast.Constant,
-                             _ast.Name, _ast.Load, _ast.Add, _ast.Sub, _ast.Mult,
+        if isinstance(node, _ast.Constant):
+            if type(node.value) not in (int, bool):
+                raise ValueError(f"unsupported constant {node.value!r} (integers only)")
+            continue
+        if isinstance(node, _ast.Name):
+            if node.id not in allowed_names:
+                raise ValueError(f"unknown name {node.id!r}")
+            continue
+        if isinstance(node, (_ast.Expression, _ast.BinOp, _ast.UnaryOp,
+                             _ast.Load, _ast.Add, _ast.Sub, _ast.Mult,
                              _ast.FloorDiv, _ast.Mod, _ast.USub, _ast.UAdd)):
             continue
         if isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name) \
-                and node.func.id in ("abs", "min", "max"):
+                and node.func.id in _RESERVED_CALLABLES \
+                and not any(isinstance(kw, _ast.keyword) for kw in node.keywords):
             continue
         if isinstance(node, _ast.Call):
-            raise ValueError(f"unsupported call in expression: {_ast.dump(node)}")
+            raise ValueError(f"unsupported call in expression: {_ast.dump(node)[:120]}")
         raise ValueError(f"unsupported syntax in expression: {type(node).__name__}")
     code = compile(tree, "<expr>", "eval")
     env = {"abs": abs, "min": min, "max": max}
