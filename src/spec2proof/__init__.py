@@ -4,4 +4,4 @@ from .ir import ParseResult, VerificationResult
 from .pipeline import prove_spec
 
 __all__ = ["ParseResult", "VerificationResult", "prove_spec"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

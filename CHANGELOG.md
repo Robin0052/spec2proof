@@ -6,6 +6,25 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+No library/code changes since 0.1.0 — this release packages the CI and
+repository improvements below (verified by installing the built wheel).
+
+### Added
+
+- CI `lean` job: compiles every `examples/generated/*.lean` with Lean
+  4.37.1 and fails the build if any proof depends on `sorryAx`.
+- `CHANGELOG.md`, `CONTRIBUTING.md`, and Dependabot configuration
+  (weekly pip + GitHub Actions updates).
+- sdist/wheel distribution artifacts attached to the GitHub release.
+
+### Changed
+
+- GitHub Actions: `actions/checkout` 4→7, `actions/setup-python` 5→7
+  (via Dependabot PRs #1/#2).
+- README: corrected stale `split_ifs` mention.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added
@@ -35,5 +54,6 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - LLM API keys are never sent over plaintext HTTP to non-loopback hosts.
 - `check-python` warns on stderr before executing the candidate file.
 
-[Unreleased]: https://github.com/Robin0052/spec2proof/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Robin0052/spec2proof/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Robin0052/spec2proof/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Robin0052/spec2proof/releases/tag/v0.1.0

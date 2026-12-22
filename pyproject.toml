@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spec2proof"
-version = "0.1.0"
+version = "0.2.0"
 description = "Translate plain-English software specifications into Python code verified with Z3 and Lean 4"
 readme = "README.md"
 license = "MIT"
