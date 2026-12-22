@@ -74,7 +74,7 @@ and a hard error (no silent guessing) when nothing matches well.
 - **`sum_list` / `factorial`**: Z3 checks symbolic unrollings
   (list lengths 0–4, `n` = 0–8); the *general* proof for all lengths/values is
   the inductive Lean theorem (`sumList_nonneg`, `fact_pos`).
-- **Lean 4**: generated files use only core tactics (`omega`, `split_ifs`,
+- **Lean 4**: generated files use only core tactics (`omega`, `by_cases`+`simp`,
   `simp`, structural induction) and end with `#print axioms …` so you can see
   exactly which axioms (if any) a theorem depends on. No `sorry` anywhere in
   the catalog templates.
