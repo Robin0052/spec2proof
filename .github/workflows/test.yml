@@ -16,5 +16,28 @@ jobs:
         run: pip install -e .
       - name: Unit tests
         run: python -m unittest discover -s tests -v
-      - name: Demo (Z3-proven, no Lean toolchain in CI by default)
+      - name: Demo (Z3-proven, no Lean toolchain in this job)
         run: python -m spec2proof demo --no-lean
+
+  lean:
+    name: lean
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean 4.37.1 (elan)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.37.1
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Compile generated Lean files (fail on axioms sorryAx)
+        run: |
+          lean --version
+          for f in examples/generated/*.lean; do
+            echo "== $f"
+            out=$(lean "$f" 2>&1) || { echo "$out"; exit 1; }
+            echo "$out"
+            if echo "$out" | grep -q "sorryAx"; then
+              echo "ERROR: sorryAx found in $f"
+              exit 1
+            fi
+          done
+          echo "ALL_GENERATED_LEAN_OK"
